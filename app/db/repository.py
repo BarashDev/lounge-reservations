@@ -17,14 +17,15 @@ class ReservationRepository:
     def __init__(self, *, session: AsyncSession) -> None:
         self._session = session
 
-    async def add_if_key_is_free(
+    async def get_or_create(
         self, *, idempotency_key: str, quota_id: str, quantity: int
-    ) -> Reservation | None:
-        """Сохраняет резерв. Возвращает None, если ключ уже занят.
+    ) -> tuple[Reservation, bool]:
+        """Создаёт резерв с ключом или возвращает уже сохранённый по этому ключу.
 
-        Если тот же ключ сейчас сохраняет другая транзакция, ждёт её завершения.
+        Возвращает пару (резерв, создан ли он сейчас). Если тот же ключ в этот
+        момент сохраняет другая транзакция, ждёт её завершения.
         """
-        statement = (
+        insert_statement = (
             insert(Reservation)
             .values(
                 id=uuid4(),
@@ -35,11 +36,15 @@ class ReservationRepository:
             .on_conflict_do_nothing(index_elements=[Reservation.idempotency_key])
             .returning(Reservation)
         )
-        return await self._session.scalar(statement)
+        created = await self._session.scalar(insert_statement)
+        if created is not None:
+            return created, True
 
-    async def get_by_idempotency_key(self, *, idempotency_key: str) -> Reservation | None:
-        statement = select(Reservation).where(Reservation.idempotency_key == idempotency_key)
-        return await self._session.scalar(statement)
+        select_statement = select(Reservation).where(
+            Reservation.idempotency_key == idempotency_key
+        )
+        existing = (await self._session.scalars(select_statement)).one()
+        return existing, False
 
     async def take_capacity(self, *, quota_id: str, quantity: int) -> bool:
         """Уменьшает остаток квоты, если его хватает.

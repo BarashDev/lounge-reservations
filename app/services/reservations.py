@@ -25,34 +25,20 @@ class ReservationService:
         async with self._session_factory() as session, session.begin():
             repository = ReservationRepository(session=session)
 
-            reservation = await repository.add_if_key_is_free(
+            reservation, created = await repository.get_or_create(
                 idempotency_key=idempotency_key,
                 quota_id=quota_id,
                 quantity=quantity,
             )
-            if reservation is None:
-                return await self._find_previous_result(
-                    repository=repository,
-                    idempotency_key=idempotency_key,
-                    quota_id=quota_id,
-                    quantity=quantity,
-                )
+            if not created:
+                if not reservation.matches(quota_id=quota_id, quantity=quantity):
+                    raise IdempotencyConflict()
+                return reservation
 
             if not await repository.take_capacity(quota_id=quota_id, quantity=quantity):
                 raise await self._capacity_error(repository=repository, quota_id=quota_id)
 
             return reservation
-
-    @staticmethod
-    async def _find_previous_result(
-        *, repository: ReservationRepository, idempotency_key: str, quota_id: str, quantity: int
-    ) -> Reservation:
-        previous = await repository.get_by_idempotency_key(idempotency_key=idempotency_key)
-        if previous is None:
-            raise RuntimeError("idempotency key is taken, but its reservation is missing")
-        if not previous.has_parameters(quota_id=quota_id, quantity=quantity):
-            raise IdempotencyConflict()
-        return previous
 
     @staticmethod
     async def _capacity_error(

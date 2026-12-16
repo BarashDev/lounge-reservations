@@ -31,5 +31,5 @@ class Reservation(Base):
     quantity: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
-    def has_parameters(self, *, quota_id: str, quantity: int) -> bool:
+    def matches(self, *, quota_id: str, quantity: int) -> bool:
         return self.quota_id == quota_id and self.quantity == quantity
