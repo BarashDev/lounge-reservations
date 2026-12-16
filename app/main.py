@@ -12,7 +12,8 @@ from app.settings import get_database_url
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    engine = create_async_engine(url=get_database_url())
+    # Конкурентная логика рассчитана на READ COMMITTED, не полагаемся на настройки сервера.
+    engine = create_async_engine(url=get_database_url(), isolation_level="READ COMMITTED")
     # Ответ собирается из резерва уже после COMMIT, поэтому объекты не должны истекать.
     session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
     app.state.reservation_service = ReservationService(session_factory=session_factory)

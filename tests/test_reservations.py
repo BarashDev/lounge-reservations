@@ -86,7 +86,7 @@ def test_key_of_rejected_request_stays_free(server, storage):
     assert storage.remaining() == 2
 
 
-def test_request_format_is_checked_before_key(server):
+def test_request_format_is_checked_before_key(server, storage):
     server.post_reservation(idempotency_key="key-1", body=THREE_PASSES)
 
     response = server.post_reservation(
@@ -95,6 +95,8 @@ def test_request_format_is_checked_before_key(server):
 
     assert response.status_code == 400
     assert response.json()["code"] == "invalid_request"
+    assert storage.remaining() == 2
+    assert storage.reservations_count() == 1
 
 
 def test_whitespace_around_key_is_ignored(server, storage):
