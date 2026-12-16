@@ -31,7 +31,6 @@ async def create_reservation(
     idempotency_key: Annotated[IdempotencyKey, Header(alias="Idempotency-Key")],
     service: Annotated[ReservationService, Depends(get_reservation_service)],
 ) -> ReservationResponse:
-    # Заголовок и тело FastAPI проверяет до вызова функции, то есть до поиска по ключу.
     reservation = await service.reserve(
         idempotency_key=idempotency_key,
         quota_id=payload.quota_id,

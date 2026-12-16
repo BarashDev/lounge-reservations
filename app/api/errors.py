@@ -39,7 +39,7 @@ RESERVATION_ERRORS: dict[type[ReservationError], ErrorSpec] = {
 }
 
 HTTP_ERROR_CODES = {
-    400: "invalid_request",  # FastAPI не смог разобрать тело запроса
+    400: "invalid_request",  # тело запроса не разобрано как JSON
     404: "not_found",
     405: "method_not_allowed",
 }
@@ -52,14 +52,14 @@ def register_exception_handlers(*, app: FastAPI) -> None:
     app.add_exception_handler(exc_class_or_status_code=Exception, handler=_unexpected_error)
 
 
-def error_response(*, status: int, code: str, message: str) -> JSONResponse:
+def _error_response(*, status: int, code: str, message: str) -> JSONResponse:
     body = ErrorResponse(code=code, message=message)
     return JSONResponse(status_code=status, content=body.model_dump())
 
 
 async def _reservation_error(_: Request, exc: ReservationError) -> JSONResponse:
     spec = RESERVATION_ERRORS[type(exc)]
-    return error_response(status=spec.status, code=spec.code, message=spec.message)
+    return _error_response(status=spec.status, code=spec.code, message=spec.message)
 
 
 async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -67,14 +67,14 @@ async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResp
         f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
         for error in exc.errors()
     )
-    return error_response(status=400, code="invalid_request", message=problems)
+    return _error_response(status=400, code="invalid_request", message=problems)
 
 
 async def _http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
     code = HTTP_ERROR_CODES.get(exc.status_code, "http_error")
-    return error_response(status=exc.status_code, code=code, message=str(exc.detail))
+    return _error_response(status=exc.status_code, code=code, message=str(exc.detail))
 
 
 async def _unexpected_error(_: Request, exc: Exception) -> JSONResponse:
     logger.exception("Unhandled error", exc_info=exc)
-    return error_response(status=500, code="internal_error", message="Internal server error")
+    return _error_response(status=500, code="internal_error", message="Internal server error")

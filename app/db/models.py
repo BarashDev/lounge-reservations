@@ -1,7 +1,6 @@
-from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, ForeignKey, func
+from sqlalchemy import CheckConstraint, ForeignKey
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -19,17 +18,14 @@ class Quota(Base):
 
 class Reservation(Base):
     __tablename__ = "reservations"
-    __table_args__ = (CheckConstraint("quantity > 0", name="reservations_quantity_positive"),)
 
-    id: Mapped[UUID] = mapped_column(primary_key=True)
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     idempotency_key: Mapped[str] = mapped_column(unique=True)
-    # Резерв вставляется раньше, чем проверяется квота, поэтому внешний ключ
-    # проверяется только при COMMIT.
+    # Резерв вставляется до проверки квоты, поэтому ссылка проверяется при COMMIT.
     quota_id: Mapped[str] = mapped_column(
         ForeignKey("quotas.id", deferrable=True, initially="DEFERRED")
     )
     quantity: Mapped[int]
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     def matches(self, *, quota_id: str, quantity: int) -> bool:
         return self.quota_id == quota_id and self.quantity == quantity

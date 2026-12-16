@@ -1,8 +1,9 @@
 import os
 import subprocess
 import sys
-from dataclasses import dataclass
 
+import psycopg
+from psycopg import sql
 from sqlalchemy import URL, make_url
 
 from app.settings import DEFAULT_DATABASE_URL
@@ -10,41 +11,40 @@ from tests.support.server import PROJECT_ROOT
 
 TEST_DATABASE_NAME = "lounge_test"
 
-
-@dataclass(frozen=True)
-class DatabaseUrls:
-    """Адреса одной базы в двух форматах.
-
-    app_url — для сервиса и Alembic (SQLAlchemy + asyncpg),
-    direct_url — для psycopg, через который тесты смотрят в базу напрямую.
-    """
-
-    app_url: str
-    direct_url: str
+_SERVER_URL = make_url(os.environ.get("TEST_DATABASE_URL", DEFAULT_DATABASE_URL))
+_TEST_DATABASE_URL = _SERVER_URL.set(database=TEST_DATABASE_NAME)
 
 
-def server_url() -> URL:
-    """Сервер PostgreSQL для тестов: тот же, что в docker-compose.yml, если не задан другой."""
-    return make_url(os.environ.get("TEST_DATABASE_URL", DEFAULT_DATABASE_URL))
-
-
-def direct_url(*, url: URL) -> str:
+def _psycopg_url(*, url: URL) -> str:
     return url.set(drivername="postgresql").render_as_string(hide_password=False)
 
 
-def database_urls() -> DatabaseUrls:
-    url = server_url().set(database=TEST_DATABASE_NAME)
-    return DatabaseUrls(
-        app_url=url.render_as_string(hide_password=False),
-        direct_url=direct_url(url=url),
-    )
+# Сервис и Alembic подключаются через asyncpg, тесты смотрят в базу через psycopg.
+APP_DATABASE_URL = _TEST_DATABASE_URL.render_as_string(hide_password=False)
+DIRECT_DATABASE_URL = _psycopg_url(url=_TEST_DATABASE_URL)
 
 
-def apply_migrations(*, database: DatabaseUrls) -> None:
+def recreate_test_database() -> None:
+    drop_test_database()
+    _execute_on_server(query=sql.SQL("CREATE DATABASE {}"))
+
+
+def drop_test_database() -> None:
+    _execute_on_server(query=sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)"))
+
+
+def apply_migrations() -> None:
     subprocess.run(
         args=[sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=PROJECT_ROOT,
-        env={**os.environ, "DATABASE_URL": database.app_url},
+        env={**os.environ, "DATABASE_URL": APP_DATABASE_URL},
         check=True,
         capture_output=True,
     )
+
+
+def _execute_on_server(*, query: sql.SQL) -> None:
+    with psycopg.connect(
+        conninfo=_psycopg_url(url=_SERVER_URL), autocommit=True, connect_timeout=5
+    ) as connection:
+        connection.execute(query=query.format(sql.Identifier(TEST_DATABASE_NAME)))

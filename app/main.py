@@ -2,19 +2,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.errors import register_exception_handlers
 from app.api.routes import router
-from app.db.engine import create_engine, create_session_factory
 from app.services.reservations import ReservationService
-from app.settings import load_settings
+from app.settings import get_database_url
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    settings = load_settings()
-    engine = create_engine(database_url=settings.database_url)
-    session_factory = create_session_factory(engine=engine)
+    engine = create_async_engine(url=get_database_url())
+    # Ответ собирается из резерва уже после COMMIT, поэтому объекты не должны истекать.
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
     app.state.reservation_service = ReservationService(session_factory=session_factory)
     try:
         yield

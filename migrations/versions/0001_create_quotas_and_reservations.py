@@ -31,13 +31,6 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("quantity", sa.Integer(), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.DateTime(),
-            server_default=sa.func.now(),
-            nullable=False,
-        ),
-        sa.CheckConstraint("quantity > 0", name="reservations_quantity_positive"),
     )
     op.bulk_insert(quotas, [{"id": "LOUNGE-DAY-1", "remaining": 5}])
 

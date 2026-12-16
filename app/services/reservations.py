@@ -10,13 +10,7 @@ class ReservationService:
         self._session_factory = session_factory
 
     async def reserve(self, *, idempotency_key: str, quota_id: str, quantity: int) -> Reservation:
-        """Создаёт резерв или возвращает созданный ранее по тому же ключу.
-
-        Всё происходит в одной транзакции: сначала занимаем ключ, потом
-        проверяем квоту и списываем остаток. Выход из `session.begin()` без
-        исключения — COMMIT, с исключением — ROLLBACK. Почему шаги идут именно
-        в таком порядке, описано в README.
-        """
+        # Одна транзакция: исключение откатывает и резерв, и закрепление ключа.
         async with self._session_factory() as session, session.begin():
             repository = ReservationRepository(session=session)
 

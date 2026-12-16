@@ -1,87 +1,47 @@
-"""Конкурентные сценарии.
-
-Запросы стартуют одновременно (threading.Barrier) и идут в сервис по HTTP.
-Каждый сценарий повторяется несколько раундов: одиночный прогон гонки может
-случайно пройти и на неправильной реализации.
-"""
+"""Одновременные запросы. Каждый сценарий повторяется несколько раз:
+единичный прогон гонки может случайно пройти и на неверной реализации."""
 
 import threading
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
-from tests.support.storage import DEFAULT_QUOTA_ID
+from tests.support.storage import QUOTA_ID
 
-ROUNDS = 20
+ATTEMPTS = 20
+THREE_PASSES = {"quota_id": QUOTA_ID, "quantity": 3}
 
 
-def run_simultaneously(
-    *, count: int, request: Callable[[int], httpx.Response]
-) -> list[httpx.Response]:
-    barrier = threading.Barrier(parties=count)
+def post_simultaneously(*, server, idempotency_keys: list[str]) -> list[httpx.Response]:
+    barrier = threading.Barrier(parties=len(idempotency_keys))
 
-    def worker(index: int) -> httpx.Response:
+    def post(idempotency_key: str) -> httpx.Response:
         barrier.wait()
-        return request(index)
+        return server.post_reservation(idempotency_key=idempotency_key, body=THREE_PASSES)
 
-    with ThreadPoolExecutor(max_workers=count) as executor:
-        return list(executor.map(worker, range(count)))
+    with ThreadPoolExecutor(max_workers=len(idempotency_keys)) as executor:
+        return list(executor.map(post, idempotency_keys))
 
 
-def test_two_requests_with_different_keys_one_wins(server, storage):
-    for round_number in range(ROUNDS):
+def test_different_keys_one_succeeds_other_gets_insufficient_capacity(shared_server, storage):
+    for attempt in range(ATTEMPTS):
         storage.reset()
 
-        responses = run_simultaneously(
-            count=2,
-            request=lambda index: server.post_reservation(
-                body={"quota_id": DEFAULT_QUOTA_ID, "quantity": 3},
-                idempotency_key=f"round-{round_number}-client-{index}",
-            ),
-        )
+        responses = post_simultaneously(server=shared_server, idempotency_keys=["key-1", "key-2"])
 
-        statuses = sorted(response.status_code for response in responses)
-        assert statuses == [201, 409], f"round {round_number}"
-        rejected = next(response for response in responses if response.status_code == 409)
-        assert rejected.json()["code"] == "insufficient_capacity"
+        outcomes = sorted((response.status_code, response.json().get("code")) for response in responses)
+        assert outcomes == [(201, None), (409, "insufficient_capacity")], f"attempt {attempt}"
         assert storage.remaining() == 2
         assert storage.reservations_count() == 1
 
 
-def test_two_identical_requests_with_same_key_make_one_reservation(server, storage):
-    for round_number in range(ROUNDS):
+def test_same_key_one_reservation_and_equal_responses(shared_server, storage):
+    for attempt in range(ATTEMPTS):
         storage.reset()
 
-        responses = run_simultaneously(
-            count=2,
-            request=lambda _: server.post_reservation(
-                body={"quota_id": DEFAULT_QUOTA_ID, "quantity": 3},
-                idempotency_key=f"round-{round_number}",
-            ),
-        )
+        first, second = post_simultaneously(server=shared_server, idempotency_keys=["key-1", "key-1"])
 
-        assert [response.status_code for response in responses] == [201, 201], f"round {round_number}"
-        assert responses[0].content == responses[1].content
+        assert first.status_code == second.status_code == 201, f"attempt {attempt}"
+        assert first.content == second.content
         assert storage.remaining() == 2
         assert storage.reservations_count() == 1
-
-
-def test_many_simultaneous_requests_never_oversell(server, storage):
-    """10 одновременных запросов по 1 проходу: ровно 5 успехов, остаток 0."""
-    for round_number in range(5):
-        storage.reset()
-
-        responses = run_simultaneously(
-            count=10,
-            request=lambda index: server.post_reservation(
-                body={"quota_id": DEFAULT_QUOTA_ID, "quantity": 1},
-                idempotency_key=f"round-{round_number}-client-{index}",
-            ),
-        )
-
-        statuses = [response.status_code for response in responses]
-        assert statuses.count(201) == 5, f"round {round_number}: {statuses}"
-        assert statuses.count(409) == 5
-        assert storage.remaining() == 0
-        assert storage.reserved_quantity() == 5

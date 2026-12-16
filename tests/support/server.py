@@ -63,18 +63,12 @@ class ServerProcess:
         self.stop()
         self.start()
 
-    def post_reservation(
-        self,
-        *,
-        body: dict | bytes,
-        idempotency_key: str | bytes | None = "key-1",
-    ) -> httpx.Response:
-        """POST /lounge-reservations. Байтовое тело отправляется как есть."""
+    def post_reservation(self, *, idempotency_key: str | None, body: object) -> httpx.Response:
+        """Байтовое тело отправляется как есть, остальное — как JSON."""
         headers = {"Content-Type": "application/json"}
         if idempotency_key is not None:
             headers["Idempotency-Key"] = idempotency_key
-        content = body if isinstance(body, bytes) else None
-        json = body if isinstance(body, dict) else None
+        content, json = (body, None) if isinstance(body, bytes) else (None, body)
         return httpx.post(
             url=self.base_url + RESERVATIONS_PATH,
             content=content,
@@ -84,8 +78,7 @@ class ServerProcess:
         )
 
     def post_reservation_with_raw_key(self, *, idempotency_key: str) -> RawResponse:
-        """Запрос через http.client: в отличие от httpx, он не трогает пробелы
-        по краям значения заголовка."""
+        """httpx не отправит пробелы по краям заголовка, http.client отправит."""
         body = b'{"quota_id":"LOUNGE-DAY-1","quantity":1}'
         connection = http.client.HTTPConnection(host="127.0.0.1", port=self._port, timeout=30)
         try:
