@@ -5,9 +5,9 @@ services:
       POSTGRES_USER: lounge
       POSTGRES_PASSWORD: lounge
       POSTGRES_DB: lounge
-    # 5433 снаружи, чтобы не конфликтовать с локально установленным PostgreSQL
+    # Нестандартный порт снаружи, чтобы не конфликтовать с уже установленным PostgreSQL
     ports:
-      - "5433:5432"
+      - "55432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

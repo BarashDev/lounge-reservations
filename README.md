@@ -12,7 +12,7 @@ HTTP-сервис резервирования проходов в бизнес-
 
 ```bash
 docker compose down -v          # удалить прежнее хранилище (чистый старт)
-docker compose up --build       # PostgreSQL на localhost:5433, сервис на localhost:8000
+docker compose up --build       # PostgreSQL на localhost:55432, сервис на localhost:8000
 ```
 
 ### Сервис локально, база в Docker
@@ -32,7 +32,8 @@ uvicorn app.main:app --port 8000
 При старте сервис создаёт таблицы и квоту `LOUNGE-DAY-1` с остатком 5, если их ещё нет.
 Перезапуск на том же хранилище ничего не пересоздаёт и не сбрасывает остаток.
 Строку подключения можно задать через `DATABASE_URL`
-(по умолчанию `postgresql://lounge:lounge@localhost:5433/lounge`).
+(по умолчанию `postgresql://lounge:lounge@localhost:55432/lounge`).
+Порт базы снаружи — 55432, чтобы не пересекаться с уже установленным PostgreSQL.
 
 ### Тесты
 
