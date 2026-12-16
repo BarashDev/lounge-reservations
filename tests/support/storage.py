@@ -1,8 +1,8 @@
 import psycopg
 
-from app.db.migrations import INITIAL_QUOTAS
-
 DEFAULT_QUOTA_ID = "LOUNGE-DAY-1"
+# По контракту в чистом хранилище у квоты остаток 5.
+INITIAL_REMAINING = 5
 
 
 class Storage:
@@ -12,17 +12,17 @@ class Storage:
         self._database_url = database_url
 
     def wipe(self) -> None:
-        """Чистое хранилище: таблиц нет, сервис создаст их при старте."""
-        self._execute(query="DROP TABLE IF EXISTS reservations, quotas")
+        """Пустая база: ни таблиц, ни истории миграций."""
+        self._execute(query="DROP SCHEMA public CASCADE")
+        self._execute(query="CREATE SCHEMA public")
 
     def reset(self) -> None:
         """Состояние чистого хранилища без перезапуска сервиса."""
         self._execute(query="TRUNCATE reservations")
-        for quota_id, remaining in INITIAL_QUOTAS.items():
-            self._execute(
-                query="UPDATE quotas SET remaining = %(remaining)s WHERE id = %(id)s",
-                params={"id": quota_id, "remaining": remaining},
-            )
+        self._execute(
+            query="UPDATE quotas SET remaining = %(remaining)s WHERE id = %(id)s",
+            params={"id": DEFAULT_QUOTA_ID, "remaining": INITIAL_REMAINING},
+        )
 
     def remaining(self, *, quota_id: str = DEFAULT_QUOTA_ID) -> int:
         return self._fetch_value(

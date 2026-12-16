@@ -26,14 +26,13 @@ def get_reservation_service(request: Request) -> ReservationService:
         status.HTTP_409_CONFLICT: {"model": ErrorResponse},
     },
 )
-def create_reservation(
+async def create_reservation(
     payload: ReservationRequest,
     idempotency_key: Annotated[IdempotencyKey, Header(alias="Idempotency-Key")],
     service: Annotated[ReservationService, Depends(get_reservation_service)],
 ) -> ReservationResponse:
     # Заголовок и тело FastAPI проверяет до вызова функции, то есть до поиска по ключу.
-    # Функция синхронная, поэтому FastAPI выполняет её в пуле потоков.
-    reservation = service.reserve(
+    reservation = await service.reserve(
         idempotency_key=idempotency_key,
         quota_id=payload.quota_id,
         quantity=payload.quantity,

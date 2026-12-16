@@ -7,7 +7,12 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.schemas import ErrorResponse
-from app.domain import IdempotencyConflict, InsufficientCapacity, ReservationError, UnknownQuota
+from app.services.errors import (
+    IdempotencyConflict,
+    InsufficientCapacity,
+    ReservationError,
+    UnknownQuota,
+)
 
 logger = logging.getLogger(__name__)
 

@@ -105,8 +105,8 @@ class ServerProcess:
             if self._process.poll() is not None:
                 raise RuntimeError(f"Server exited on startup:\n{self._read_log()}")
             try:
-                # uvicorn принимает соединения только после старта приложения
-                # (миграции уже применены), поэтому подойдёт любой ответ.
+                # uvicorn принимает соединения только после старта приложения,
+                # поэтому подойдёт любой ответ.
                 httpx.get(url=self.base_url + "/", timeout=1)
                 return
             except httpx.TransportError:

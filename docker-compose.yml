@@ -19,7 +19,7 @@ services:
   app:
     build: .
     environment:
-      DATABASE_URL: postgresql://lounge:lounge@db:5432/lounge
+      DATABASE_URL: postgresql+asyncpg://lounge:lounge@db:5432/lounge
     ports:
       - "8000:8000"
     depends_on:

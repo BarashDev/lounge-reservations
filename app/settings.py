@@ -1,7 +1,7 @@
 import os
 from dataclasses import dataclass
 
-DEFAULT_DATABASE_URL = "postgresql://lounge:lounge@localhost:55432/lounge"
+DEFAULT_DATABASE_URL = "postgresql+asyncpg://lounge:lounge@localhost:55432/lounge"
 
 
 @dataclass(frozen=True)

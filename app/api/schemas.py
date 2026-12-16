@@ -3,38 +3,26 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.domain import Reservation
+from app.db.models import Reservation
 
-# Верхняя граница типа INTEGER в PostgreSQL.
+# Верхняя граница типа INTEGER в PostgreSQL: большее значение база не примет.
 MAX_QUANTITY = 2_147_483_647
 MAX_KEY_LENGTH = 255
 MAX_QUOTA_ID_LENGTH = 255
 
 # Пробелы по краям отрезаются, пробелы внутри остаются частью ключа.
-# Допускаются только печатные ASCII-символы.
 IdempotencyKey = Annotated[
     str,
-    StringConstraints(
-        strip_whitespace=True,
-        min_length=1,
-        max_length=MAX_KEY_LENGTH,
-        pattern=r"^[\x20-\x7E]+$",
-    ),
-]
-
-# Хотя бы один непробельный символ. Пробелы не отрезаются: идентификатор
-# сравнивается с квотой как есть.
-QuotaId = Annotated[
-    str,
-    StringConstraints(min_length=1, max_length=MAX_QUOTA_ID_LENGTH, pattern=r"\S"),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_KEY_LENGTH),
 ]
 
 
 class ReservationRequest(BaseModel):
-    # strict: без приведения типов, "3", 3.0 и true не считаются целым числом.
+    # strict: принимаются только значения нужного JSON-типа, без преобразований.
+    # Например, "3", 3.0 и true в поле quantity — ошибка, а не число 3.
     model_config = ConfigDict(strict=True, extra="forbid")
 
-    quota_id: QuotaId
+    quota_id: Annotated[str, StringConstraints(min_length=1, max_length=MAX_QUOTA_ID_LENGTH)]
     quantity: Annotated[int, Field(ge=1, le=MAX_QUANTITY)]
 
 

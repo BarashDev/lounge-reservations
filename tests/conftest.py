@@ -1,66 +1,70 @@
 """Тесты работают с настоящим сервисом и настоящей базой.
 
-Сервис запускается отдельным процессом uvicorn, запросы идут по HTTP, а остаток
-и резервы проверяются прямо в PostgreSQL. Для тестов создаётся отдельная база
+Перед запуском сервиса к пустой базе применяются миграции Alembic. Сервис
+запускается отдельным процессом uvicorn, запросы идут по HTTP, а остаток и
+резервы проверяются прямо в PostgreSQL. Для тестов создаётся отдельная база
 lounge_test на сервере из docker-compose.yml, рабочая база не затрагивается.
 """
-
-import os
 
 import psycopg
 import pytest
 from psycopg import sql
-from psycopg.conninfo import make_conninfo
 
-from app.settings import DEFAULT_DATABASE_URL
+from tests.support.database import (
+    TEST_DATABASE_NAME,
+    DatabaseUrls,
+    apply_migrations,
+    database_urls,
+    direct_url,
+    server_url,
+)
 from tests.support.server import ServerProcess
 from tests.support.storage import Storage
 
-ADMIN_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", DEFAULT_DATABASE_URL)
-TEST_DATABASE_NAME = "lounge_test"
-
 
 @pytest.fixture(scope="session")
-def test_database_url():
+def database():
+    admin_url = direct_url(url=server_url())
     try:
-        admin = psycopg.connect(conninfo=ADMIN_DATABASE_URL, autocommit=True, connect_timeout=5)
+        admin = psycopg.connect(conninfo=admin_url, autocommit=True, connect_timeout=5)
     except psycopg.OperationalError as exc:
         pytest.exit(
             reason=f"PostgreSQL is not available ({exc}). Start it: docker compose up -d --wait db",
             returncode=2,
         )
-    database = sql.Identifier(TEST_DATABASE_NAME)
+    name = sql.Identifier(TEST_DATABASE_NAME)
     with admin:
-        admin.execute(query=sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(database))
-        admin.execute(query=sql.SQL("CREATE DATABASE {}").format(database))
+        admin.execute(query=sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(name))
+        admin.execute(query=sql.SQL("CREATE DATABASE {}").format(name))
 
-    yield make_conninfo(conninfo=ADMIN_DATABASE_URL, dbname=TEST_DATABASE_NAME)
+    yield database_urls()
 
-    with psycopg.connect(conninfo=ADMIN_DATABASE_URL, autocommit=True) as admin:
-        admin.execute(query=sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(database))
-
-
-@pytest.fixture
-def storage(test_database_url) -> Storage:
-    return Storage(database_url=test_database_url)
+    with psycopg.connect(conninfo=admin_url, autocommit=True) as admin:
+        admin.execute(query=sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(name))
 
 
 @pytest.fixture
-def server(test_database_url, tmp_path):
+def storage(database: DatabaseUrls) -> Storage:
+    return Storage(database_url=database.direct_url)
+
+
+@pytest.fixture
+def server(database: DatabaseUrls, tmp_path):
     """Сервис на чистом хранилище, свой на каждый тест."""
-    yield from _run_server(database_url=test_database_url, log_path=tmp_path / "server.log")
+    yield from _run_server(database=database, log_path=tmp_path / "server.log")
 
 
 @pytest.fixture(scope="module")
-def shared_server(test_database_url, tmp_path_factory):
+def shared_server(database: DatabaseUrls, tmp_path_factory):
     """Один сервис на модуль — для тестов, которые не меняют хранилище."""
     log_path = tmp_path_factory.mktemp("server") / "server.log"
-    yield from _run_server(database_url=test_database_url, log_path=log_path)
+    yield from _run_server(database=database, log_path=log_path)
 
 
-def _run_server(*, database_url: str, log_path):
-    Storage(database_url=database_url).wipe()
-    server = ServerProcess(database_url=database_url, log_path=log_path)
+def _run_server(*, database: DatabaseUrls, log_path):
+    Storage(database_url=database.direct_url).wipe()
+    apply_migrations(database=database)
+    server = ServerProcess(database_url=database.app_url, log_path=log_path)
     server.start()
     yield server
     server.stop()

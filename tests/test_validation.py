@@ -17,7 +17,6 @@ INVALID_BODIES = {
     "quota_id null": b'{"quota_id":null,"quantity":1}',
     "quota_id number": b'{"quota_id":1,"quantity":1}',
     "quota_id empty": b'{"quota_id":"","quantity":1}',
-    "quota_id spaces": b'{"quota_id":"   ","quantity":1}',
     "quota_id too long": b'{"quota_id":"' + b"x" * 256 + b'","quantity":1}',
     "quantity zero": b'{"quota_id":"LOUNGE-DAY-1","quantity":0}',
     "quantity negative": b'{"quota_id":"LOUNGE-DAY-1","quantity":-1}',
@@ -34,7 +33,6 @@ INVALID_BODIES = {
 INVALID_KEYS = {
     "empty": b"",
     "too long": b"k" * (MAX_KEY_LENGTH + 1),
-    "non-ascii": "ключ".encode(),
 }
 
 

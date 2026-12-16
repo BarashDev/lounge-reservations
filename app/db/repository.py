@@ -1,74 +1,62 @@
-from dataclasses import asdict
+from uuid import uuid4
 
-from psycopg import Connection
-from psycopg.rows import class_row
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain import Reservation
-
-_INSERT_RESERVATION_IF_KEY_IS_FREE = """
-    INSERT INTO reservations (id, idempotency_key, quota_id, quantity)
-    VALUES (%(id)s, %(idempotency_key)s, %(quota_id)s, %(quantity)s)
-    ON CONFLICT (idempotency_key) DO NOTHING
-"""
-
-_SELECT_RESERVATION_BY_KEY = """
-    SELECT id, idempotency_key, quota_id, quantity
-      FROM reservations
-     WHERE idempotency_key = %(idempotency_key)s
-"""
-
-_TAKE_CAPACITY = """
-    UPDATE quotas
-       SET remaining = remaining - %(quantity)s
-     WHERE id = %(quota_id)s
-       AND remaining >= %(quantity)s
-"""
-
-_SELECT_QUOTA = "SELECT 1 FROM quotas WHERE id = %(quota_id)s"
+from app.db.models import Quota, Reservation
 
 
 class ReservationRepository:
-    """SQL-запросы к резервам и квотам.
+    """Запросы к резервам и квотам.
 
     Транзакцией управляет вызывающий код: репозиторий работает внутри
-    переданного соединения.
+    переданной сессии.
     """
 
-    def __init__(self, *, connection: Connection) -> None:
-        self._connection = connection
+    def __init__(self, *, session: AsyncSession) -> None:
+        self._session = session
 
-    def add_if_key_is_free(self, *, reservation: Reservation) -> bool:
-        """Сохраняет резерв. Возвращает False, если ключ уже занят.
+    async def add_if_key_is_free(
+        self, *, idempotency_key: str, quota_id: str, quantity: int
+    ) -> Reservation | None:
+        """Сохраняет резерв. Возвращает None, если ключ уже занят.
 
         Если тот же ключ сейчас сохраняет другая транзакция, ждёт её завершения.
         """
-        cursor = self._connection.execute(
-            query=_INSERT_RESERVATION_IF_KEY_IS_FREE,
-            params=asdict(reservation),
-        )
-        return cursor.rowcount == 1
-
-    def get_by_idempotency_key(self, *, idempotency_key: str) -> Reservation | None:
-        with self._connection.cursor(row_factory=class_row(Reservation)) as cursor:
-            cursor.execute(
-                query=_SELECT_RESERVATION_BY_KEY,
-                params={"idempotency_key": idempotency_key},
+        statement = (
+            insert(Reservation)
+            .values(
+                id=uuid4(),
+                idempotency_key=idempotency_key,
+                quota_id=quota_id,
+                quantity=quantity,
             )
-            return cursor.fetchone()
+            .on_conflict_do_nothing(index_elements=[Reservation.idempotency_key])
+            .returning(Reservation)
+        )
+        return await self._session.scalar(statement)
 
-    def take_capacity(self, *, quota_id: str, quantity: int) -> bool:
+    async def get_by_idempotency_key(self, *, idempotency_key: str) -> Reservation | None:
+        statement = select(Reservation).where(Reservation.idempotency_key == idempotency_key)
+        return await self._session.scalar(statement)
+
+    async def take_capacity(self, *, quota_id: str, quantity: int) -> bool:
         """Уменьшает остаток квоты, если его хватает.
 
-        Возвращает False, если остатка не хватает или квоты нет. Конкурентные
-        вызовы для одной квоты ждут друг друга, а условие проверяется на
-        актуальном остатке.
+        Возвращает False, если остатка не хватает или квоты нет. Проверка и
+        списание — один UPDATE, поэтому конкурентные вызовы не продадут
+        больше остатка.
         """
-        cursor = self._connection.execute(
-            query=_TAKE_CAPACITY,
-            params={"quota_id": quota_id, "quantity": quantity},
+        statement = (
+            update(Quota)
+            .where(Quota.id == quota_id, Quota.remaining >= quantity)
+            .values(remaining=Quota.remaining - quantity)
+            .returning(Quota.id)
         )
-        return cursor.rowcount == 1
+        updated_quota_id = await self._session.scalar(statement)
+        return updated_quota_id is not None
 
-    def quota_exists(self, *, quota_id: str) -> bool:
-        cursor = self._connection.execute(query=_SELECT_QUOTA, params={"quota_id": quota_id})
-        return cursor.fetchone() is not None
+    async def quota_exists(self, *, quota_id: str) -> bool:
+        quota = await self._session.get(entity=Quota, ident=quota_id)
+        return quota is not None

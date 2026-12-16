@@ -107,6 +107,14 @@ def test_unknown_quota(server, storage):
     assert storage.reservations_count() == 0
 
 
+def test_blank_quota_id_is_unknown_quota(server, storage):
+    """Непустая строка из пробелов проходит валидацию, но такой квоты нет."""
+    response = server.post_reservation(body={"quota_id": "   ", "quantity": 1})
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "unknown_quota"
+
+
 def test_failed_request_does_not_pin_key(server, storage):
     """Ключ закрепляется только успешным запросом."""
     server.post_reservation(body={"quota_id": DEFAULT_QUOTA_ID, "quantity": 6})
