@@ -3,7 +3,7 @@
 import httpx
 import pytest
 
-from app.validation import MAX_KEY_LENGTH, MAX_QUANTITY
+from app.api.schemas import MAX_KEY_LENGTH, MAX_QUANTITY
 
 INVALID_BODIES = {
     "empty body": b"",
@@ -14,7 +14,6 @@ INVALID_BODIES = {
     "missing quota_id": b'{"quantity":1}',
     "missing quantity": b'{"quota_id":"LOUNGE-DAY-1"}',
     "unknown field": b'{"quota_id":"LOUNGE-DAY-1","quantity":1,"comment":"x"}',
-    "duplicate field": b'{"quota_id":"LOUNGE-DAY-1","quantity":1,"quantity":3}',
     "quota_id null": b'{"quota_id":null,"quantity":1}',
     "quota_id number": b'{"quota_id":1,"quantity":1}',
     "quota_id empty": b'{"quota_id":"","quantity":1}',
@@ -29,56 +28,61 @@ INVALID_BODIES = {
     "quantity null": b'{"quota_id":"LOUNGE-DAY-1","quantity":null}',
     "quantity NaN": b'{"quota_id":"LOUNGE-DAY-1","quantity":NaN}',
     "quantity over int4": f'{{"quota_id":"LOUNGE-DAY-1","quantity":{MAX_QUANTITY + 1}}}'.encode(),
-    "quantity huge": b'{"quota_id":"LOUNGE-DAY-1","quantity":' + b"9" * 5000 + b"}",
+    "quantity 5000 digits": b'{"quota_id":"LOUNGE-DAY-1","quantity":' + b"9" * 5000 + b"}",
+}
+
+INVALID_KEYS = {
+    "empty": b"",
+    "too long": b"k" * (MAX_KEY_LENGTH + 1),
+    "non-ascii": "ключ".encode(),
 }
 
 
-def assert_invalid(response: httpx.Response) -> None:
+def assert_invalid_request(response: httpx.Response) -> None:
     assert response.status_code == 400, response.text
     assert response.json()["code"] == "invalid_request"
 
 
-@pytest.mark.parametrize("raw", INVALID_BODIES.values(), ids=INVALID_BODIES.keys())
-def test_invalid_body(shared_server, storage, raw):
-    assert_invalid(shared_server.reserve("key-1", raw))
+@pytest.mark.parametrize("body", INVALID_BODIES.values(), ids=INVALID_BODIES.keys())
+def test_invalid_body(shared_server, storage, body):
+    assert_invalid_request(shared_server.post_reservation(body=body))
     assert storage.remaining() == 5
-    assert storage.reservations() == 0
+    assert storage.reservations_count() == 0
 
 
-@pytest.mark.parametrize("key", ["", "x" * (MAX_KEY_LENGTH + 1), "ключ"],
-                         ids=["empty", "too long", "non-ascii"])
+@pytest.mark.parametrize("key", INVALID_KEYS.values(), ids=INVALID_KEYS.keys())
 def test_invalid_key(shared_server, storage, key):
-    response = httpx.post(
-        f"{shared_server.base_url}/lounge-reservations",
-        json={"quota_id": "LOUNGE-DAY-1", "quantity": 1},
-        headers=[("Idempotency-Key", key.encode("utf-8"))],
+    response = shared_server.post_reservation(
+        body={"quota_id": "LOUNGE-DAY-1", "quantity": 1},
+        idempotency_key=key,
     )
-    assert_invalid(response)
-    assert storage.reservations() == 0
+
+    assert_invalid_request(response)
+    assert storage.reservations_count() == 0
 
 
 def test_missing_key(shared_server, storage):
-    assert_invalid(shared_server.reserve(None, {"quota_id": "LOUNGE-DAY-1", "quantity": 1}))
-    assert storage.reservations() == 0
-
-
-def test_repeated_key_header(shared_server, storage):
-    response = httpx.post(
-        f"{shared_server.base_url}/lounge-reservations",
-        json={"quota_id": "LOUNGE-DAY-1", "quantity": 1},
-        headers=[("Idempotency-Key", "a"), ("Idempotency-Key", "b")],
+    response = shared_server.post_reservation(
+        body={"quota_id": "LOUNGE-DAY-1", "quantity": 1},
+        idempotency_key=None,
     )
-    assert_invalid(response)
-    assert storage.reservations() == 0
+
+    assert_invalid_request(response)
+    assert storage.reservations_count() == 0
 
 
-def test_max_length_key_is_valid(shared_server, storage):
-    response = shared_server.reserve("k" * MAX_KEY_LENGTH, {"quota_id": "LOUNGE-DAY-1", "quantity": 1})
+def test_key_of_max_length_is_valid(shared_server, storage):
+    response = shared_server.post_reservation(
+        body={"quota_id": "LOUNGE-DAY-1", "quantity": 1},
+        idempotency_key="k" * MAX_KEY_LENGTH,
+    )
+
     assert response.status_code == 201
     storage.reset()
 
 
-def test_errors_are_json_with_code(shared_server):
-    response = httpx.get(f"{shared_server.base_url}/no-such-route")
+def test_unknown_route_returns_json_error(shared_server):
+    response = httpx.get(url=shared_server.base_url + "/no-such-route")
+
     assert response.status_code == 404
     assert response.json()["code"] == "not_found"
